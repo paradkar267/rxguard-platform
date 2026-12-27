@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String
+  role          String         // DOCTOR | PATIENT | PHARMACY | ADMIN
+  password      String
+  pharmacyId    String?
+  doctor        Doctor?
+  patient       Patient?
+  notifications Notification[]
+  createdAt     DateTime       @default(now())
+}
+
+model Patient {
+  id                 String           @id @default(cuid())
+  userId             String?          @unique
+  user               User?            @relation(fields: [userId], references: [id])
+  name               String
+  age                Int
+  gender             String
+  phone              String?
+  conditions         String           @default("")
+  currentMedications String           @default("")
+  allergies          PatientAllergy[]
+  prescriptions      Prescription[]
+  createdAt          DateTime         @default(now())
+}
+
+model PatientAllergy {
+  id           String  @id @default(cuid())
+  patientId    String
+  patient      Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  allergen     String
+  severity     String  @default("Severe")
+  reactionNote String  @default("")
+}
+
+model Doctor {
+  id            String         @id @default(cuid())
+  userId        String?        @unique
+  user          User?          @relation(fields: [userId], references: [id])
+  name          String
+  specialty     String
+  licenseNumber String
+  hospital      String
+  prescriptions Prescription[]
+}
+
+model Pharmacy {
+  id                 String              @id @default(cuid())
+  name               String
+  location           String
+  city               String
+  phone              String
+  licenseNumber      String
+  isActive           Boolean             @default(true)
+  inventory          PharmacyInventory[]
+  verificationLogs   VerificationLog[]
+  dispensedRx        Prescription[]      @relation("DispensedByPharmacy")
+}
+
+model Medicine {
+  id                String              @id @default(cuid())
+  genericName       String              @unique
+  brandNamesJson    String              @default("[]")
+  activeIngredients String              // JSON array string
+  drugClass         String
+  standardStrength  String
+  maxDailyDoseMg    Int                 @default(2000)
+  unit              String              @default("mg")
+  isRegistered      Boolean             @default(true)
+  description       String              @default("")
+  prescriptionItems PrescriptionItem[]
+  batches           MedicineBatch[]
+  inventory         PharmacyInventory[]
+}
+
+model DrugInteractionRule {
+  id                String  @id @default(cuid())
+  drugA             String
+  drugB             String
+  severity          String  // RED | AMBER
+  reason            String
+  recommendedAction String
+  sourceNote        String
+  isActive          Boolean @default(true)
+}
+
+model Prescription {
+  id                     String              @id @default(cuid())
+  rxCode                 String              @unique
+  patientId              String
+  patient                Patient             @relation(fields: [patientId], references: [id])
+  doctorId               String
+  doctor                 Doctor              @relation(fields: [doctorId], references: [id])
+  status                 String              @default("ANALYSED") // DRAFT | ANALYSED | REVIEWED | APPROVED | RESERVED | DISPENSED
+  riskLevel              String              @default("GREEN")    // RED | AMBER | GREEN
+  summaryJson            String              @default("{}")
+  ocrSourceText          String?
+  sourceType             String              @default("MANUAL")   // MANUAL | UPLOAD | SAMPLE
+  doctorNotes            String?
+  approvedAt             DateTime?
+  qrPayload              String?
+  dispensedAt            DateTime?
+  dispensedByPharmacyId  String?
+  dispensedByPharmacy    Pharmacy?           @relation("DispensedByPharmacy", fields: [dispensedByPharmacyId], references: [id])
+  items                  PrescriptionItem[]
+  alerts                 PrescriptionAlert[]
+  verificationLogs       VerificationLog[]
+  auditEvents            AuditEvent[]
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+}
+
+model PrescriptionItem {
+  id                String       @id @default(cuid())
+  prescriptionId    String
+  prescription      Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  medicineId        String?
+  medicine          Medicine?    @relation(fields: [medicineId], references: [id])
+  rawName           String
+  normalizedName    String
+  activeIngredients String       @default("[]")
+  strength          String       @default("")
+  dosage            String       @default("")
+  frequency         String       @default("")
+  duration          String       @default("")
+  instructions      String       @default("")
+  safetyStatus      String       @default("GREEN") // RED | AMBER | GREEN
+  dispenseQuantity  Int          @default(10)
+}
+
+model PrescriptionAlert {
+  id                String       @id @default(cuid())
+  prescriptionId    String
+  prescription      Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  category          String       // INTERACTION | DUPLICATE | ALLERGY | DOSAGE | MISSING_DETAIL | DURATION | UNREGISTERED | PASSED
+  severity          String       // RED | AMBER | GREEN
+  title             String
+  medicineNamesJson String       @default("[]")
+  reason            String
+  recommendedAction String
+  sourceNote        String
+  reviewStatus      String       @default("Pending Review") // Pending Review | Acknowledged by Doctor | Modified / Resolved | Passed
+  doctorComment     String?
+  reviewedAt        DateTime?
+}
+
+model MedicineBatch {
+  id                 String              @id @default(cuid())
+  batchNumber        String              @unique
+  medicineId         String
+  medicine           Medicine            @relation(fields: [medicineId], references: [id])
+  manufacturer       String
+  manufacturedDate   String
+  expiryDate         String
+  authenticityStatus String              @default("VERIFIED") // VERIFIED | VERIFICATION_REQUIRED | COUNTERFEIT_SUSPECT
+  qrSignature        String
+  inventory          PharmacyInventory[]
+}
+
+model PharmacyInventory {
+  id                String        @id @default(cuid())
+  pharmacyId        String
+  pharmacy          Pharmacy      @relation(fields: [pharmacyId], references: [id])
+  medicineId        String
+  medicine          Medicine      @relation(fields: [medicineId], references: [id])
+  batchId           String
+  batch             MedicineBatch @relation(fields: [batchId], references: [id])
+  quantityAvailable Int           @default(0)
+  reservedQuantity  Int           @default(0)
+  reorderThreshold  Int           @default(15)
+  status            String        @default("Available") // Available | Low stock | Out of stock | Reserved | Expired | Verification required
+  reservedForRxCode String?
+  updatedAt         DateTime      @updatedAt
+}
+
+model VerificationLog {
+  id             String        @id @default(cuid())
+  prescriptionId String?
+  prescription   Prescription? @relation(fields: [prescriptionId], references: [id])
+  pharmacyId     String
+  pharmacy       Pharmacy      @relation(fields: [pharmacyId], references: [id])
+  batchNumber    String
+  medicineName   String
+  resultStatus   String        // Verified | Expired | Batch mismatch | Unknown batch | Verification required
+  blockedReason  String?
+  verifiedBy     String
+  createdAt      DateTime      @default(now())
+}
+
+model Notification {
+  id             String   @id @default(cuid())
+  userId         String?
+  user           User?    @relation(fields: [userId], references: [id])
+  role           String
+  title          String
+  message        String
+  type           String   @default("INFO")
+  read           Boolean  @default(false)
+  prescriptionId String?
+  createdAt      DateTime @default(now())
+}
+
+model AuditEvent {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  stage          String       // Created | Analysed | Reviewed | Approved | Viewed by pharmacy | Dispensed | Verification Blocked | Inventory Reserved
+  actorName      String
+  actorRole      String
+  summary        String
+  details        String?
+  createdAt      DateTime     @default(now())
+}
